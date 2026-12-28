@@ -1,2 +1,2 @@
-/** The working name. Change it here (and in index.html) if a different one is chosen. */
+/** The app name. index.html repeats it in the page title. */
 export const BRAND = { name: 'Stall Ahead', tagline: 'Roadside stalls & honesty boxes' };

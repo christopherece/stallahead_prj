@@ -1,6 +1,6 @@
-# Honesty Box Finder
+# Stall Ahead
 
-Find roadside stalls and honesty boxes across Aotearoa New Zealand. The working name in the app is "Stall Ahead" (`src/brand.ts`).
+Find roadside stalls and honesty boxes across Aotearoa New Zealand.
 
 ## Try it
 
