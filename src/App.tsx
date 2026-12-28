@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BRAND } from './brand';
+import { AdminPage } from './components/AdminPage';
 import { CategoryIcon } from './components/Icon';
 import { SignIn } from './components/SignIn';
 import { StallForm } from './components/StallForm';
@@ -15,12 +16,13 @@ import { CATEGORIES, CATEGORY_LABELS, type Position, type Stall } from './types'
 const DISTANCES = [5, 10, 25, 50, 100];
 const PARKED_KEY = 'parked-reminder-seen';
 
-const SIGNED_OUT: Me = { email: null, stallIds: [] };
+const SIGNED_OUT: Me = { email: null, isAdmin: false, stallIds: [] };
 
-type Route = { page: 'home' | 'add' } | { page: 'stall' | 'edit'; id: string };
+type Route = { page: 'home' | 'add' | 'admin' } | { page: 'stall' | 'edit'; id: string };
 
 function readRoute(): Route {
   if (window.location.hash === '#/add') return { page: 'add' };
+  if (window.location.hash === '#/admin') return { page: 'admin' };
   const match = /^#\/(stall|edit)\/([^/]+)$/.exec(window.location.hash);
   if (!match) return { page: 'home' };
   let id = match[2]!;
@@ -87,8 +89,11 @@ export function App() {
     }
   };
 
-  const saved = (stall: Stall) => {
+  const replaceStall = (stall: Stall) =>
     setStalls((old) => [stall, ...(old ?? []).filter((s) => s.id !== stall.id)]);
+
+  const saved = (stall: Stall) => {
+    replaceStall(stall);
     setMe((old) => old && { ...old, stallIds: [...new Set([...old.stallIds, stall.id])] });
     if (route.page === 'edit') {
       setNotice('Your changes are saved.');
@@ -138,6 +143,9 @@ export function App() {
           <h1 className="brand">
             <img src="/icon.svg" alt="" width="44" height="44" />
             <span>{BRAND.name}</span>
+            {me?.isAdmin && (
+              <a className="button admin-link" href="#/admin" onClick={() => (openedHere.current = true)}>Admin</a>
+            )}
           </h1>
           <div className="search-row">
             <input
@@ -261,6 +269,7 @@ export function App() {
           stall={stalls?.find((s) => s.id === route.id)}
           canEdit={me?.stallIds.includes(route.id) ?? false}
           notice={notice}
+          onChecked={replaceStall}
           onEdit={() => {
             openedHere.current = true;
             setNotice('');
@@ -271,6 +280,21 @@ export function App() {
           }}
         />
       )}
+      {route.page === 'admin' && me && (
+        <main className="stall-page">
+          <button type="button" className="button back" onClick={goBack}>
+            <span aria-hidden="true">←</span> Back
+          </button>
+          <h1>Admin</h1>
+          {!me.email ? (
+            <SignIn intro="Sign in with your admin email." onDone={async () => setMe(await loadMe())} />
+          ) : me.isAdmin ? (
+            <AdminPage onChanged={() => void loadStalls().then(setStalls, () => undefined)} />
+          ) : (
+            <p>This page is only for admins. You're signed in as {me.email}.</p>
+          )}
+        </main>
+      )}
       {(route.page === 'add' || route.page === 'edit') && !loading && me && (
         <main className="stall-page">
           <button type="button" className="button back" onClick={goBack}>
@@ -278,7 +302,7 @@ export function App() {
           </button>
           <h1>{route.page === 'add' ? 'Add a stall' : 'Change your stall'}</h1>
           {!me.email ? (
-            <SignIn onDone={async () => setMe(await loadMe())} />
+            <SignIn intro="Sign in once on this phone to add stalls." onDone={async () => setMe(await loadMe())} />
           ) : route.page === 'edit' && !(editing && me.stallIds.includes(route.id)) ? (
             <p>Only the person who added this stall can change it.</p>
           ) : (

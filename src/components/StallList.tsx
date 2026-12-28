@@ -28,6 +28,7 @@ export function StallList({ results }: { results: StallResult[] }) {
                 <StockBadge stall={stall} />
                 <span className={isStale(stall.checkedAt) ? 'stale' : undefined}>
                   Checked {lastChecked(stall.checkedAt)}
+                  {isStale(stall.checkedAt) && ', may be out of date'}
                 </span>
               </span>
             </span>

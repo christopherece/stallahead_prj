@@ -1,8 +1,9 @@
-import type { CodeRow, StallRow, Store, User } from './store';
+import type { CodeRow, ReportRow, StallRow, Store, User } from './store';
 
 /** Keeps everything in memory. For tests and `npm run dev:demo` only; it forgets on restart. */
 export function memoryStore(): Store {
   const stalls = new Map<string, StallRow>();
+  const reports: ReportRow[] = [];
   const codes = new Map<string, CodeRow>();
   const users = new Map<string, User>();
   const sessions = new Map<string, { user: User; expiresAt: number }>();
@@ -16,6 +17,15 @@ export function memoryStore(): Store {
     changeStall: async (id, changes) => void stalls.set(id, { ...stalls.get(id)!, ...changes }),
     stallIdsAddedBy: async (userId) => visible().filter((s) => s.createdBy === userId).map((s) => s.id),
     photoBytesTotal: async () => [...stalls.values()].reduce((sum, s) => sum + s.photoBytes, 0),
+
+    addReport: async (row) => void reports.push(row),
+    openReports: async () =>
+      reports.filter((r) => r.resolvedAt === null).reverse().map((report) => ({ report, stall: stalls.get(report.stallId)! })),
+    resolveReports: async (stallId, now) =>
+      reports.filter((r) => r.stallId === stallId).forEach((r) => (r.resolvedAt ??= now)),
+    getStallForAdmin: async (id) => [...stalls.values()].find((s) => s.id === id && s.removedAt === null),
+    newestStalls: async () => visible().sort((a, b) => b.createdAt - a.createdAt),
+    hiddenStalls: async () => [...stalls.values()].filter((s) => s.hiddenAt !== null && s.removedAt === null),
 
     saveCode: async (email, codeHash, expiresAt) => void codes.set(email, { codeHash, expiresAt, attempts: 0 }),
     async countCodeAttempt(email) {

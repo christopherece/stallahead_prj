@@ -1,5 +1,5 @@
 import { index, integer, real, sqliteTable, text } from 'drizzle-orm/sqlite-core';
-import type { Payment, Product } from '../src/types';
+import type { Payment, Product, ReportReason } from '../src/types';
 
 /** People who have signed in. The email is only for signing in and is never shown. */
 export const users = sqliteTable('users', {
@@ -52,8 +52,27 @@ export const stalls = sqliteTable(
     updatedAt: integer('updated_at').notNull(),
     /** Set when an admin hides the stall. Hidden stalls are never sent to the app. */
     hiddenAt: integer('hidden_at'),
+    /** Set when an admin removes the stall. Its details and photo are wiped at the same time. */
+    removedAt: integer('removed_at'),
   },
   (t) => [index('stalls_created_by').on(t.createdBy)],
+);
+
+/** Problems people have reported. Only admins see these. */
+export const reports = sqliteTable(
+  'reports',
+  {
+    id: text('id').primaryKey(),
+    stallId: text('stall_id')
+      .notNull()
+      .references(() => stalls.id),
+    reason: text('reason').$type<ReportReason>().notNull(),
+    note: text('note').notNull(),
+    createdAt: integer('created_at').notNull(),
+    /** Set once an admin has dealt with it. */
+    resolvedAt: integer('resolved_at'),
+  },
+  (t) => [index('reports_stall_id').on(t.stallId)],
 );
 
 /** Counts recent requests, so one person or program can't flood the app. */

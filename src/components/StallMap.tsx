@@ -3,7 +3,7 @@ import * as maplibre from 'maplibre-gl';
 import Supercluster from 'supercluster';
 import { createMap, NZ_BOUNDS, NZ_PADDING } from '../lib/map';
 import { REGIONS } from '../lib/regions';
-import type { StallResult } from '../lib/stalls';
+import { isStale, type StallResult } from '../lib/stalls';
 import type { Position, Stall } from '../types';
 import { iconSvg } from './Icon';
 
@@ -18,8 +18,9 @@ function stallPin(stall: Stall, onOpen: (id: string) => void): HTMLElement {
   const soldOut = stall.stock === 'sold_out';
   const button = document.createElement('button');
   button.type = 'button';
-  button.className = `pin${soldOut ? ' pin-out' : ''}`;
-  button.setAttribute('aria-label', `${stall.name}, ${stall.town}${soldOut ? ', sold out' : ''}`);
+  const stale = isStale(stall.checkedAt);
+  button.className = `pin${soldOut ? ' pin-out' : ''}${stale ? ' pin-stale' : ''}`;
+  button.setAttribute('aria-label', `${stall.name}, ${stall.town}${soldOut ? ', sold out' : ''}${stale ? ', may be out of date' : ''}`);
   button.innerHTML = `<span class="pin-board">${iconSvg(stall.products[0]?.category ?? 'other')}</span>`;
   button.addEventListener('click', () => onOpen(stall.id));
   return button;

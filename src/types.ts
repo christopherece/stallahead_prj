@@ -44,6 +44,26 @@ export interface Stall {
   isExample: boolean;
 }
 
+export type StockCheck = 'in_stock' | 'sold_out' | 'still_right';
+
+export const REPORT_REASONS = {
+  gone: "It's not there any more",
+  wrong_place: 'The pin is in the wrong place',
+  unsafe: "It isn't safe to stop there",
+  private: 'It shows private details or a person',
+  owner_request: "It's my stall and I want it taken down",
+  fake: "It's fake, rude or spam",
+  other: 'Something else',
+} as const;
+export type ReportReason = keyof typeof REPORT_REASONS;
+
+/** What the admin page shows. Everyone else only ever gets a Stall. */
+export interface AdminStall extends Stall {
+  hidden: boolean;
+  addedAt: string;
+  reports: { id: string; reason: ReportReason; note: string; createdAt: string }[];
+}
+
 export interface Position {
   lat: number;
   lng: number;

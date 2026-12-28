@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { CATEGORIES } from '../src/types';
+import { CATEGORIES, REPORT_REASONS, type ReportReason } from '../src/types';
 import { REGIONS } from '../src/lib/regions';
 
 /** Used by the form for quick feedback, and again by the server, which has the final say. */
@@ -57,6 +57,14 @@ export const stallInput = z.object({
 });
 
 export type StallInput = z.output<typeof stallInput>;
+
+export const checkInput = z.object({ check: z.enum(['in_stock', 'sold_out', 'still_right']) });
+
+export const reportInput = z.object({
+  reason: z.enum(Object.keys(REPORT_REASONS) as [ReportReason, ...ReportReason[]], 'Choose what is wrong.'),
+  // Only the admin sees this, so contact details are allowed here.
+  note: z.string().max(300, 'Keep the note under 300 letters.').transform((s) => s.trim()),
+});
 
 /** One message per top-level field, which is how the form shows them. */
 export function fieldErrors(error: z.ZodError): Record<string, string> {

@@ -37,7 +37,7 @@ beforeEach(() => {
   store = memoryStore();
   const photos = memoryPhotos();
   app = createApp(() => ({
-    store, photos, secret: 'test', now: () => now, sendCode: async (_email, code) => void codes.push(code),
+    store, photos, secret: 'test', admins: ['admin@example.com'], now: () => now, sendCode: async (_email, code) => void codes.push(code),
   }));
 });
 
@@ -67,7 +67,7 @@ describe('sign-in', () => {
   it('lets each code be used once', async () => {
     const cookie = await signIn();
     const me = await app.request(`${SITE}/api/me`, { headers: { cookie } });
-    expect(await me.json()).toEqual({ email: 'someone@example.com', stallIds: [] });
+    expect(await me.json()).toEqual({ email: 'someone@example.com', isAdmin: false, stallIds: [] });
     expect((await post('/api/sign-in', { email: 'someone@example.com', code: codes[0] })).status).toBe(400);
   });
   it('refuses the right code after 5 wrong tries, or after 10 minutes', async () => {
@@ -179,4 +179,93 @@ it('hides stalls an admin has hidden', async () => {
   await save(await signIn());
   await store.changeStall((await listed())[0].id, { hiddenAt: now });
   expect(await listed()).toEqual([]);
+});
+
+describe('stock checks', () => {
+  const check = (id: string, value: string, cookie = '') => post(`/api/stalls/${id}/check`, { check: value }, cookie);
+
+  it('need no sign-in, and update the stock and time', async () => {
+    await save(await signIn());
+    const { id } = (await listed())[0];
+    now += 4 * 86_400_000;
+    expect((await check(id, 'sold_out')).status).toBe(200);
+    expect((await listed())[0]).toMatchObject({ stock: 'sold_out', confirmed: true, checkedAt: new Date(now).toISOString() });
+    now += 60_000;
+    await check(id, 'still_right');
+    expect((await listed())[0]).toMatchObject({ stock: 'sold_out', checkedAt: new Date(now).toISOString() });
+  });
+  it("don't let people confirm their own stall", async () => {
+    const mine = await signIn();
+    await save(mine);
+    const { id } = (await listed())[0];
+    await check(id, 'still_right', mine);
+    expect((await listed())[0].confirmed).toBe(false);
+    await check(id, 'still_right', await signIn('visitor@example.com'));
+    expect((await listed())[0].confirmed).toBe(true);
+  });
+  it('are limited, checked and need a real stall', async () => {
+    await save(await signIn());
+    const { id } = (await listed())[0];
+    expect((await check(id, 'free_money')).status).toBe(400);
+    expect((await check('nope', 'in_stock')).status).toBe(404);
+    for (let i = 0; i < 6; i++) expect((await check(id, 'in_stock')).status).toBe(200);
+    expect((await check(id, 'in_stock')).status).toBe(429);
+  });
+});
+
+describe('reports and admin', () => {
+  const report = (id: string, body: unknown = { reason: 'gone', note: ' Moved ' }) => post(`/api/stalls/${id}/reports`, body);
+  const adminList = async (cookie: string) =>
+    ((await (await app.request(`${SITE}/api/admin/stalls`, { headers: { cookie } })).json()) as { stalls: any[] }).stalls;
+  const act = (id: string, action: string, cookie: string) => post(`/api/admin/stalls/${id}/${action}`, {}, cookie);
+
+  it('shows reports to admins only', async () => {
+    const mine = await signIn();
+    await save(mine);
+    const { id } = (await listed())[0];
+    expect((await report(id)).status).toBe(201);
+    expect((await report(id, { reason: 'boring', note: '' })).status).toBe(400);
+    expect(JSON.stringify(await listed())).not.toContain('Moved');
+
+    for (const cookie of ['', mine]) {
+      const status = cookie ? 403 : 401;
+      expect((await app.request(`${SITE}/api/admin/stalls`, { headers: { cookie } })).status).toBe(status);
+      for (const action of ['hide', 'show', 'remove', 'keep']) expect((await act(id, action, cookie)).status).toBe(status);
+    }
+    const [stall] = await adminList(await signIn('Admin@example.com'));
+    expect(stall.reports).toMatchObject([{ reason: 'gone', note: 'Moved' }]);
+    expect(JSON.stringify(stall)).not.toContain('someone@example.com');
+  });
+  it('limits reports about one stall', async () => {
+    await save(await signIn());
+    const { id } = (await listed())[0];
+    await report(id);
+    await report(id);
+    expect((await report(id)).status).toBe(429);
+  });
+  it('hides, shows and clears reports', async () => {
+    await save(await signIn());
+    const { id } = (await listed())[0];
+    const admin = await signIn('admin@example.com');
+    await report(id);
+    await act(id, 'keep', admin);
+    expect((await adminList(admin))[0]).toMatchObject({ hidden: false, reports: [] });
+
+    await act(id, 'hide', admin);
+    expect(await listed()).toEqual([]);
+    expect((await post(`/api/stalls/${id}/check`, { check: 'in_stock' })).status).toBe(404);
+    expect((await adminList(admin))[0].hidden).toBe(true);
+    await act(id, 'show', admin);
+    expect(await listed()).toHaveLength(1);
+  });
+  it('wipes a removed stall and its photo for good', async () => {
+    await save(await signIn(), STALL, { photo: new Blob([JPEG]) });
+    const { id, photoUrl } = (await listed())[0];
+    const admin = await signIn('admin@example.com');
+    expect((await act(id, 'remove', admin)).status).toBe(200);
+    expect(await listed()).toEqual([]);
+    expect(await adminList(admin)).toEqual([]);
+    expect((await app.request(SITE + photoUrl)).status).toBe(404);
+    expect((await act(id, 'show', admin)).status).toBe(404);
+  });
 });

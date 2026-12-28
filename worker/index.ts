@@ -10,6 +10,7 @@ interface Env {
   AUTH_SECRET?: string;
   RESEND_API_KEY?: string;
   EMAIL_FROM?: string;
+  ADMIN_EMAILS?: string;
 }
 
 const DEV = import.meta.env.DEV;
@@ -26,6 +27,10 @@ const app = createApp((c): Services => {
     sendCode:
       env.RESEND_API_KEY && env.EMAIL_FROM ? resendEmail(env.RESEND_API_KEY, env.EMAIL_FROM) : DEV ? printCode : null,
     secret,
+    admins: (env.ADMIN_EMAILS || (DEV ? 'admin@example.com' : ''))
+      .split(',')
+      .map((email) => email.trim().toLowerCase())
+      .filter(Boolean),
   };
 });
 

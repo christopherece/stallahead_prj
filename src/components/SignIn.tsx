@@ -4,7 +4,7 @@ import { requestCode, signIn } from '../lib/api';
 /** Remembered so that switching to the mail app doesn't lose your place. */
 const EMAIL_KEY = 'sign-in-email';
 
-export function SignIn({ onDone }: { onDone: () => Promise<void> }) {
+export function SignIn({ intro, onDone }: { intro: string; onDone: () => Promise<void> }) {
   const [email, setEmail] = useState(() => sessionStorage.getItem(EMAIL_KEY) ?? '');
   const [sent, setSent] = useState(email !== '');
   const [code, setCode] = useState('');
@@ -71,7 +71,7 @@ export function SignIn({ onDone }: { onDone: () => Promise<void> }) {
     </form>
   ) : (
     <form onSubmit={sendCode} className="form">
-      <p>Sign in once on this phone to add stalls. There's no password.</p>
+      <p>{intro} There's no password.</p>
       <label className="field">
         Your email
         <input

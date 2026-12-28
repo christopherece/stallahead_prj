@@ -14,7 +14,9 @@
     "test": "vitest run",
     "typecheck": "tsc --noEmit && tsc --noEmit -p tsconfig.worker.json",
     "db:generate": "drizzle-kit generate",
-    "db:migrate:local": "cf d1 migrations apply local-only --local --dir drizzle"
+    "db:migrate:local": "cf d1 migrations apply local-only --local --dir drizzle",
+    "predev": "node scripts/setup-dev.mjs",
+    "predev:demo": "node scripts/setup-dev.mjs"
   },
   "dependencies": {
     "@fontsource/atkinson-hyperlegible": "^6.0.0",

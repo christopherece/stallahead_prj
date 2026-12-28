@@ -1,8 +1,8 @@
 import { Hono, type Context } from 'hono';
 import { bodyLimit } from 'hono/body-limit';
 import { deleteCookie, getCookie, setCookie } from 'hono/cookie';
-import { codeInput, emailInput, fieldErrors, stallInput, type StallInput } from '../shared/stallInput';
-import type { Stall } from '../src/types';
+import { checkInput, codeInput, emailInput, fieldErrors, reportInput, stallInput, type StallInput } from '../shared/stallInput';
+import type { AdminStall, Stall } from '../src/types';
 import type { SendCode } from './email';
 import { stripJpeg, type PhotoStore } from './photos';
 import type { StallRow, Store, User } from './store';
@@ -13,6 +13,8 @@ export interface Services {
   /** Null when email isn't set up, which turns sign-in off rather than leaking codes. */
   sendCode: SendCode | null;
   secret: string;
+  /** Email addresses that can open the admin page. */
+  admins: string[];
   now?: () => number;
 }
 
@@ -87,6 +89,11 @@ export function createApp(services: (c: Context) => Services) {
     const user = await currentUser(c);
     if (!user) throw new Refusal(401, 'Sign in first.');
     return user;
+  }
+
+  const isAdmin = (c: Ctx, user: User | undefined) => user !== undefined && c.get('services').admins.includes(user.email);
+  async function requireAdmin(c: Ctx) {
+    if (!isAdmin(c, await requireUser(c))) throw new Refusal(403, 'Only admins can do that.');
   }
 
   async function readJson(c: Ctx): Promise<Record<string, unknown>> {
@@ -167,6 +174,7 @@ export function createApp(services: (c: Context) => Services) {
     const user = await currentUser(c);
     return c.json({
       email: user?.email ?? null,
+      isAdmin: isAdmin(c, user),
       stallIds: user ? await c.get('services').store.stallIdsAddedBy(user.id) : [],
     });
   });
@@ -252,6 +260,7 @@ export function createApp(services: (c: Context) => Services) {
       createdAt: now,
       updatedAt: now,
       hiddenAt: null,
+      removedAt: null,
     };
     try {
       await store.addStall(row);
@@ -285,6 +294,85 @@ export function createApp(services: (c: Context) => Services) {
     }
     if (old.photoKey && (photo || removePhoto)) await photos.remove(old.photoKey);
     return c.json({ stall: toPublic({ ...old, ...changes }) });
+  });
+
+  // No sign-in, so a passing driver can do it in one tap.
+  app.post('/api/stalls/:id/check', async (c) => {
+    const { store } = c.get('services');
+    const input = checkInput.safeParse(await readJson(c));
+    if (!input.success) throw new Refusal(400, 'That request was not understood.');
+    const id = c.req.param('id');
+    await limit(c, 'check-address', address(c), 60, HOUR);
+    await limit(c, 'check-stall', `${id}:${address(c)}`, 6, HOUR);
+    const old = await store.getStall(id);
+    if (!old) throw new Refusal(404, "That stall isn't there any more.");
+
+    const user = await currentUser(c);
+    const changes = {
+      stock: input.data.check === 'still_right' ? old.stock : input.data.check,
+      checkedAt: time(c),
+      // The person who added it can't be the one who confirms it.
+      confirmed: old.confirmed || user?.id !== old.createdBy,
+    };
+    await store.changeStall(id, changes);
+    return c.json({ stall: toPublic({ ...old, ...changes }) });
+  });
+
+  app.post('/api/stalls/:id/reports', async (c) => {
+    const { store } = c.get('services');
+    const input = reportInput.safeParse(await readJson(c));
+    if (!input.success) throw new Refusal(400, Object.values(fieldErrors(input.error))[0]!);
+    const id = c.req.param('id');
+    await limit(c, 'report-address', address(c), 10, DAY);
+    await limit(c, 'report-stall', `${id}:${address(c)}`, 2, DAY);
+    if (!(await store.getStall(id))) throw new Refusal(404, "That stall isn't there any more.");
+    await store.addReport({ id: crypto.randomUUID(), stallId: id, ...input.data, createdAt: time(c), resolvedAt: null });
+    return c.json({ ok: true }, 201);
+  });
+
+  app.get('/api/admin/stalls', async (c) => {
+    await requireAdmin(c);
+    const { store } = c.get('services');
+    const [open, hidden, newest] = await Promise.all([store.openReports(), store.hiddenStalls(), store.newestStalls()]);
+    const found = new Map<string, AdminStall>();
+    for (const row of [...open.map((o) => o.stall), ...hidden, ...newest]) {
+      if (found.has(row.id)) continue;
+      found.set(row.id, {
+        ...toPublic(row),
+        hidden: row.hiddenAt !== null,
+        addedAt: new Date(row.createdAt).toISOString(),
+        reports: open
+          .filter((o) => o.report.stallId === row.id)
+          .map(({ report }) => ({
+            id: report.id,
+            reason: report.reason,
+            note: report.note,
+            createdAt: new Date(report.createdAt).toISOString(),
+          })),
+      });
+    }
+    return c.json({ stalls: [...found.values()] });
+  });
+
+  app.post('/api/admin/stalls/:id/:action', async (c) => {
+    await requireAdmin(c);
+    const { store, photos } = c.get('services');
+    const { id, action } = c.req.param();
+    const stall = await store.getStallForAdmin(id);
+    if (!stall) throw new Refusal(404, "That stall isn't there any more.");
+
+    if (action === 'hide') await store.changeStall(id, { hiddenAt: time(c) });
+    else if (action === 'show') await store.changeStall(id, { hiddenAt: null });
+    else if (action === 'remove') {
+      await store.changeStall(id, {
+        name: '', town: '', directions: '', lat: 0, lng: 0, products: [], payments: [],
+        photoKey: null, photoBytes: 0, ownerId: null, hiddenAt: time(c), removedAt: time(c),
+      });
+      if (stall.photoKey) await photos.remove(stall.photoKey);
+    } else if (action !== 'keep') throw new Refusal(404, 'Nothing here.');
+    // Whatever the choice was, the reports have now been dealt with.
+    await store.resolveReports(id, time(c));
+    return c.json({ ok: true });
   });
 
   app.notFound((c) => c.json({ error: 'Nothing here.' }, 404));

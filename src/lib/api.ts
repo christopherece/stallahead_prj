@@ -1,7 +1,8 @@
-import type { Stall } from '../types';
+import type { AdminStall, ReportReason, Stall, StockCheck } from '../types';
 
 export interface Me {
   email: string | null;
+  isAdmin: boolean;
   stallIds: string[];
 }
 
@@ -28,8 +29,8 @@ async function call<T>(path: string, init?: RequestInit): Promise<T> {
   return body;
 }
 
-const postJson = (path: string, body: unknown) =>
-  call<{ ok: true }>(path, {
+const postJson = <T = { ok: true }>(path: string, body: unknown) =>
+  call<T>(path, {
     method: 'POST',
     headers: { 'content-type': 'application/json' },
     body: JSON.stringify(body),
@@ -50,6 +51,18 @@ export const requestCode = (email: string) => postJson('/api/sign-in/code', { em
 export const signIn = (email: string, code: string) => postJson('/api/sign-in', { email, code });
 export const signOut = () => postJson('/api/sign-out', {});
 
+const stallPath = (id: string) => `/api/stalls/${encodeURIComponent(id)}`;
+
+export const checkStall = async (id: string, check: StockCheck) =>
+  (await postJson<{ stall: Stall }>(`${stallPath(id)}/check`, { check })).stall;
+export const reportStall = (id: string, reason: ReportReason, note: string) =>
+  postJson(`${stallPath(id)}/reports`, { reason, note });
+
+export const loadAdminStalls = async () => (await call<{ stalls: AdminStall[] }>('/api/admin/stalls')).stalls;
+export type AdminAction = 'hide' | 'show' | 'keep' | 'remove';
+export const adminAct = (id: string, action: AdminAction) =>
+  postJson(`/api/admin/stalls/${encodeURIComponent(id)}/${action}`, {});
+
 export async function saveStall(
   stall: unknown,
   photo: Blob | null,
@@ -59,7 +72,7 @@ export async function saveStall(
   form.set('stall', JSON.stringify(stall));
   if (photo) form.set('photo', photo, 'photo.jpg');
   if (options.removePhoto) form.set('removePhoto', 'yes');
-  const result = await call<{ stall: Stall }>(options.id ? `/api/stalls/${encodeURIComponent(options.id)}` : '/api/stalls', {
+  const result = await call<{ stall: Stall }>(options.id ? stallPath(options.id) : '/api/stalls', {
     method: options.id ? 'PUT' : 'POST',
     body: form,
   });

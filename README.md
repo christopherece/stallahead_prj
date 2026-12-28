@@ -27,7 +27,7 @@ npm run db:migrate:local
 npm run dev
 ```
 
-The first command writes the table setup into a `drizzle` folder. Read it, then commit it. The second applies it to a local database in `.cloudflare/state`. Neither touches the internet.
+Run the first two again whenever `worker/schema.ts` changes. The first command writes the table setup into a `drizzle` folder. Read it, then commit it. The second applies it to a local database in `.cloudflare/state`. Neither touches the internet.
 
 ### Example stalls
 
@@ -44,11 +44,15 @@ Both ways of running show 16 stalls whose names start with "Example". None are r
 
 ## Settings
 
-Copy `.dev.vars.example` to `.dev.vars` for local secrets. Git ignores the copy. All are optional in development. A live site needs `AUTH_SECRET` (32 or more random characters), `RESEND_API_KEY` and `EMAIL_FROM`.
+`npm run dev` makes a `.dev.vars` file for local settings. Git ignores it, and every line can stay empty in development. A live site needs `AUTH_SECRET` (32 or more random characters), `RESEND_API_KEY`, `EMAIL_FROM` and `ADMIN_EMAILS`.
+
+## Admin page
+
+Sign in with an address listed in `ADMIN_EMAILS` and an **Admin** button appears at the top. In development, if that line is empty, the admin is `admin@example.com`.
 
 ## Where things stand
 
-Done: map, list, search, stall page, email sign-in, adding a stall, and editing one you added. Stock buttons, reports, the admin page and offline use come next. It isn't live anywhere yet.
+Done: map, list, search, stall page, email sign-in, adding a stall, editing one you added, stock buttons, reports and the admin page. Offline use comes next. It isn't live anywhere yet.
 
 ## Map
 

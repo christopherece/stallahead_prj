@@ -2,17 +2,20 @@ import { useEffect, useRef } from 'react';
 import { googleMapsUrl, isStale, lastChecked } from '../lib/stalls';
 import { PAYMENT_LABELS, type Stall } from '../types';
 import { CategoryIcon } from './Icon';
+import { ReportForm } from './ReportForm';
+import { StockButtons } from './StockButtons';
 import { StockBadge } from './StallList';
 
 interface Props {
   stall: Stall | undefined;
   canEdit: boolean;
   notice: string;
+  onChecked: (stall: Stall) => void;
   onEdit: () => void;
   onBack: () => void;
 }
 
-export function StallPage({ stall, canEdit, notice, onEdit, onBack }: Props) {
+export function StallPage({ stall, canEdit, notice, onChecked, onEdit, onBack }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [stall?.id]);
 
@@ -52,6 +55,8 @@ export function StallPage({ stall, canEdit, notice, onEdit, onBack }: Props) {
             <p className="notice notice-stale">Nobody has checked for 3 days or more, so this may be out of date.</p>
           )}
 
+          <StockButtons key={`check-${stall.id}`} stall={stall} onChecked={onChecked} />
+
           <a className="button button-main" href={googleMapsUrl(stall)} target="_blank" rel="noopener noreferrer">
             Open in Google Maps
           </a>
@@ -80,6 +85,7 @@ export function StallPage({ stall, canEdit, notice, onEdit, onBack }: Props) {
           {canEdit && (
             <a className="button button-wide" href={`#/edit/${encodeURIComponent(stall.id)}`} onClick={onEdit}>Change these details</a>
           )}
+          {!stall.isExample && <ReportForm key={`report-${stall.id}`} stallId={stall.id} />}
         </>
       )}
     </main>

@@ -1,5 +1,8 @@
-# Copy to .dev.vars for local use. Never commit the copy.
+# `npm run dev` copies this to .dev.vars. Fill in the copy, not this file, and never commit it.
+# If you made .dev.vars before a setting was added here, add the new line to it yourself.
 # Without the email settings, sign-in codes appear in the terminal instead.
 AUTH_SECRET=
 RESEND_API_KEY=
 EMAIL_FROM=
+# Who can open the admin page, separated by commas. In development it's admin@example.com if left empty.
+ADMIN_EMAILS=
