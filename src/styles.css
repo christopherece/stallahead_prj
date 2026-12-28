@@ -16,7 +16,7 @@
 [hidden] { display: none !important; }
 body { margin: 0; }
 h1, h2 { font-family: 'Caveat Brush', 'Atkinson Hyperlegible', cursive; font-weight: 400; line-height: 1.1; text-wrap: balance; }
-button, input, select { font: inherit; color: inherit; }
+button, input, select, textarea { font: inherit; color: inherit; }
 button, select, a { touch-action: manipulation; }
 button { cursor: pointer; }
 :focus-visible { outline: 4px solid #0b57d0; outline-offset: 2px; }
