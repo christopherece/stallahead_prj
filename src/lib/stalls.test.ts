@@ -1,5 +1,6 @@
 import { describe, expect, it } from 'vitest';
 import { exampleStalls } from '../dev/exampleStalls';
+import { guessRegion } from './guessRegion';
 import { REGIONS } from './regions';
 import { distanceKm, fold, formatDistance, googleMapsUrl, isStale, lastChecked, NO_FILTERS, searchStalls } from './stalls';
 
@@ -69,4 +70,10 @@ it('labels every example as an example, in a known region', () => {
     expect(s.name).toMatch(/^Example /);
     expect(REGIONS.map((r) => r.name)).toContain(s.region);
   }
+});
+
+it('guesses the right region for every example', () => {
+  for (const s of stalls) expect([s.town, guessRegion(s)]).toEqual([s.town, s.region]);
+  expect(guessRegion({ lat: -43.35, lng: 170.18 })).toBe('West Coast');
+  expect(guessRegion({ lat: -42.4, lng: 173.68 })).toBe('Canterbury');
 });

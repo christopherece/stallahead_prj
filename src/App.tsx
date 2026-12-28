@@ -1,10 +1,13 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BRAND } from './brand';
 import { CategoryIcon } from './components/Icon';
+import { SignIn } from './components/SignIn';
+import { StallForm } from './components/StallForm';
 import { StallList } from './components/StallList';
 import { StallMap } from './components/StallMap';
 import { StallPage } from './components/StallPage';
-import { loadStalls } from './lib/loadStalls';
+import { loadMe, loadStalls, signOut, type Me } from './lib/api';
+import { findMe } from './lib/location';
 import { REGIONS } from './lib/regions';
 import { NO_FILTERS, searchStalls, type Filters } from './lib/stalls';
 import { CATEGORIES, CATEGORY_LABELS, type Position, type Stall } from './types';
@@ -12,21 +15,21 @@ import { CATEGORIES, CATEGORY_LABELS, type Position, type Stall } from './types'
 const DISTANCES = [5, 10, 25, 50, 100];
 const PARKED_KEY = 'parked-reminder-seen';
 
-function stallIdFromHash(): string | null {
-  const match = /^#\/stall\/([^/]+)$/.exec(window.location.hash);
-  if (!match) return null;
-  try {
-    return decodeURIComponent(match[1]!);
-  } catch {
-    return match[1]!;
-  }
-}
+const SIGNED_OUT: Me = { email: null, stallIds: [] };
 
-function locationError(error: GeolocationPositionError): string {
-  if (error.code === error.PERMISSION_DENIED)
-    return 'Location is turned off for this site. Allow it in your browser settings, or search by town.';
-  if (error.code === error.TIMEOUT) return 'Finding you took too long. Try again, or search by town.';
-  return "We couldn't find your location. Try again, or search by town.";
+type Route = { page: 'home' | 'add' } | { page: 'stall' | 'edit'; id: string };
+
+function readRoute(): Route {
+  if (window.location.hash === '#/add') return { page: 'add' };
+  const match = /^#\/(stall|edit)\/([^/]+)$/.exec(window.location.hash);
+  if (!match) return { page: 'home' };
+  let id = match[2]!;
+  try {
+    id = decodeURIComponent(id);
+  } catch {
+    // Keep it as written; it won't match a stall.
+  }
+  return { page: match[1] as 'stall' | 'edit', id };
 }
 
 export function App() {
@@ -38,16 +41,22 @@ export function App() {
   const [message, setMessage] = useState('');
   const [view, setView] = useState<'map' | 'list'>('map');
   const [showFilters, setShowFilters] = useState(false);
-  const [openId, setOpenId] = useState(stallIdFromHash);
+  const [route, setRoute] = useState(readRoute);
+  const [me, setMe] = useState<Me | null>(null);
+  const [notice, setNotice] = useState('');
   const [parked, setParked] = useState(() => sessionStorage.getItem(PARKED_KEY) === 'yes');
   const openedHere = useRef(false);
 
   useEffect(() => {
     loadStalls().then(setStalls, () => setLoadFailed(true));
+    loadMe().then(setMe, () => setMe(SIGNED_OUT));
   }, []);
 
   useEffect(() => {
-    const onHash = () => setOpenId(stallIdFromHash());
+    const onHash = () => {
+      setRoute(readRoute());
+      window.scrollTo(0, 0);
+    };
     window.addEventListener('hashchange', onHash);
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
@@ -66,29 +75,35 @@ export function App() {
     else window.location.hash = '#/';
   };
 
-  const nearMe = () => {
-    if (!('geolocation' in navigator)) {
-      setMessage("This browser can't share your location. Search by town instead.");
-      return;
-    }
+  const nearMe = async () => {
     setLocating(true);
     setMessage('');
-    navigator.geolocation.getCurrentPosition(
-      ({ coords }) => {
-        setLocating(false);
-        setHere({ lat: coords.latitude, lng: coords.longitude });
-      },
-      (error) => {
-        setLocating(false);
-        setMessage(locationError(error));
-      },
-      { enableHighAccuracy: true, timeout: 15_000, maximumAge: 60_000 },
-    );
+    try {
+      setHere(await findMe());
+    } catch (error) {
+      setMessage(`${(error as Error).message} You can search by town instead.`);
+    } finally {
+      setLocating(false);
+    }
+  };
+
+  const saved = (stall: Stall) => {
+    setStalls((old) => [stall, ...(old ?? []).filter((s) => s.id !== stall.id)]);
+    setMe((old) => old && { ...old, stallIds: [...new Set([...old.stallIds, stall.id])] });
+    if (route.page === 'edit') {
+      setNotice('Your changes are saved.');
+      goBack();
+      return;
+    }
+    setNotice("Thanks! It's on the map for everyone to see.");
+    // Replaces the form in the history, so Back goes to the map and not to a finished form.
+    window.location.replace(`#/stall/${encodeURIComponent(stall.id)}`);
   };
 
   const panelCount = [filters.region, filters.inStockOnly, filters.withinKm].filter(Boolean).length;
   const filtering = panelCount > 0 || filters.query.trim() !== '' || filters.category !== null;
   const loading = stalls === null && !loadFailed;
+  const editing = route.page === 'edit' ? stalls?.find((s) => s.id === route.id) : undefined;
 
   const emptyState = !loading && results.length === 0 && (
     <div className="empty" role="status">
@@ -106,7 +121,7 @@ export function App() {
           ? 'Check your connection, then reload the page.'
           : filtering
             ? 'Try a wider search, or clear the filters to see the whole country.'
-            : 'The map is ready and waiting. Soon you can pin the first stall.'}
+            : 'The map is ready and waiting. Know a good one? Pin the first stall.'}
       </p>
       {filtering && !loadFailed && (
         <button type="button" className="button" onClick={() => setFilters(NO_FILTERS)}>
@@ -118,7 +133,7 @@ export function App() {
 
   return (
     <>
-      <div className={`home home-${view}`} hidden={openId !== null}>
+      <div className={`home home-${view}`} hidden={route.page !== 'home'}>
         <header className="top">
           <h1 className="brand">
             <img src="/icon.svg" alt="" width="44" height="44" />
@@ -231,17 +246,57 @@ export function App() {
           </div>
         )}
 
-        <nav className="bottom" aria-label="View">
-          <button type="button" aria-pressed={view === 'map'} onClick={() => setView('map')}>Map</button>
+        <nav className="bottom" aria-label="Main">
+          <button type="button" className="switch" aria-pressed={view === 'map'} onClick={() => setView('map')}>Map</button>
+          <button type="button" className="switch" aria-pressed={view === 'list'} onClick={() => setView('list')}>List</button>
           <button type="button" className="near" onClick={nearMe} disabled={locating}>
-            {locating ? 'Finding you…' : 'Near me'}
+            {locating ? 'Finding…' : 'Near me'}
           </button>
-          <button type="button" aria-pressed={view === 'list'} onClick={() => setView('list')}>List</button>
+          <a className="add" href="#/add" onClick={() => (openedHere.current = true)}>Add stall</a>
         </nav>
       </div>
 
-      {openId !== null && !loading && (
-        <StallPage stall={stalls?.find((s) => s.id === openId)} onBack={goBack} />
+      {route.page === 'stall' && !loading && (
+        <StallPage
+          stall={stalls?.find((s) => s.id === route.id)}
+          canEdit={me?.stallIds.includes(route.id) ?? false}
+          notice={notice}
+          onEdit={() => {
+            openedHere.current = true;
+            setNotice('');
+          }}
+          onBack={() => {
+            setNotice('');
+            goBack();
+          }}
+        />
+      )}
+      {(route.page === 'add' || route.page === 'edit') && !loading && me && (
+        <main className="stall-page">
+          <button type="button" className="button back" onClick={goBack}>
+            <span aria-hidden="true">←</span> Back
+          </button>
+          <h1>{route.page === 'add' ? 'Add a stall' : 'Change your stall'}</h1>
+          {!me.email ? (
+            <SignIn onDone={async () => setMe(await loadMe())} />
+          ) : route.page === 'edit' && !(editing && me.stallIds.includes(route.id)) ? (
+            <p>Only the person who added this stall can change it.</p>
+          ) : (
+            <>
+              <StallForm key={editing?.id ?? 'new'} stall={editing} onSaved={saved} onSignedOut={() => setMe(SIGNED_OUT)} />
+              <p className="signed-in">
+                Signed in as {me.email}
+                <button
+                  type="button"
+                  className="button"
+                  onClick={() => signOut().then(() => setMe(SIGNED_OUT), () => undefined)}
+                >
+                  Sign out
+                </button>
+              </p>
+            </>
+          )}
+        </main>
       )}
     </>
   );

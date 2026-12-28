@@ -1,33 +1,11 @@
 import { useEffect, useRef, useState } from 'react';
 import * as maplibre from 'maplibre-gl';
-import workerUrl from 'maplibre-gl/dist/maplibre-gl-worker.mjs?worker&url';
 import Supercluster from 'supercluster';
+import { createMap, NZ_BOUNDS, NZ_PADDING } from '../lib/map';
 import { REGIONS } from '../lib/regions';
 import type { StallResult } from '../lib/stalls';
 import type { Position, Stall } from '../types';
 import { iconSvg } from './Icon';
-
-// MapLibre loads its worker from a separate file, which the bundler has to be told about.
-maplibre.setWorkerUrl(workerUrl);
-
-const STYLE_URL: string =
-  import.meta.env.VITE_MAP_STYLE_URL || 'https://tiles.openfreemap.org/styles/liberty';
-
-const NZ_BOUNDS: [[number, number], [number, number]] = [[166.2, -47.4], [178.8, -34.2]];
-
-/** Extra room at the top, because pins stand above their point. */
-const NZ_PADDING = { top: 60, right: 24, bottom: 24, left: 24 };
-
-/** Used when the street map can't load: a bundled outline of New Zealand. */
-const OUTLINE_STYLE: maplibre.StyleSpecification = {
-  version: 8,
-  sources: { coast: { type: 'geojson', data: '/nz-coast.json', attribution: 'Natural Earth' } },
-  layers: [
-    { id: 'sea', type: 'background', paint: { 'background-color': '#b5dcea' } },
-    { id: 'land', type: 'fill', source: 'coast', paint: { 'fill-color': '#e3eed3' } },
-    { id: 'shore', type: 'line', source: 'coast', paint: { 'line-color': '#0f4d33', 'line-width': 1.2 } },
-  ],
-};
 
 interface Props {
   results: StallResult[];
@@ -56,33 +34,15 @@ export function StallMap({ results, region, here, onOpen }: Props) {
   const [failed, setFailed] = useState(false);
 
   useEffect(() => {
-    let created: maplibre.Map;
-    try {
-      created = new maplibre.Map({
-        container: box.current!,
-        style: STYLE_URL,
-        bounds: NZ_BOUNDS,
-        fitBoundsOptions: { padding: NZ_PADDING },
-        maxZoom: 18,
-        dragRotate: false,
-        pitchWithRotate: false,
-        attributionControl: { compact: false },
-      });
-    } catch {
-      setFailed(true); // No WebGL: the list still works.
+    const created = createMap(
+      box.current!,
+      { bounds: NZ_BOUNDS, fitBoundsOptions: { padding: NZ_PADDING } },
+      () => setOutlineOnly(true),
+    );
+    if (!created) {
+      setFailed(true); // The list still works.
       return;
     }
-    created.touchZoomRotate.disableRotation();
-    created.addControl(new maplibre.NavigationControl({ showCompass: false }), 'top-right');
-
-    let styleReady = false;
-    created.once('style.load', () => (styleReady = true));
-    created.on('error', () => {
-      if (styleReady) return; // One missing tile is not worth swapping the whole map.
-      styleReady = true;
-      setOutlineOnly(true);
-      created.setStyle(OUTLINE_STYLE);
-    });
     setMap(created);
     return () => created.remove();
   }, []);

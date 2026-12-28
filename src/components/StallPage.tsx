@@ -4,7 +4,15 @@ import { PAYMENT_LABELS, type Stall } from '../types';
 import { CategoryIcon } from './Icon';
 import { StockBadge } from './StallList';
 
-export function StallPage({ stall, onBack }: { stall: Stall | undefined; onBack: () => void }) {
+interface Props {
+  stall: Stall | undefined;
+  canEdit: boolean;
+  notice: string;
+  onEdit: () => void;
+  onBack: () => void;
+}
+
+export function StallPage({ stall, canEdit, notice, onEdit, onBack }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [stall?.id]);
 
@@ -21,6 +29,7 @@ export function StallPage({ stall, onBack }: { stall: Stall | undefined; onBack:
         </>
       ) : (
         <>
+          {notice && <p className="notice notice-thanks" role="status">{notice}</p>}
           {stall.photoUrl ? (
             <img className="photo" src={stall.photoUrl} alt={`The stall: ${stall.name}`} />
           ) : (
@@ -61,8 +70,16 @@ export function StallPage({ stall, onBack }: { stall: Stall | undefined; onBack:
           <h2>How to pay</h2>
           <p>{stall.payments.map((p) => PAYMENT_LABELS[p]).join(', ')}</p>
 
-          <h2>Finding it</h2>
-          <p>{stall.directions}</p>
+          {stall.directions && (
+            <>
+              <h2>Finding it</h2>
+              <p>{stall.directions}</p>
+            </>
+          )}
+
+          {canEdit && (
+            <a className="button button-wide" href={`#/edit/${encodeURIComponent(stall.id)}`} onClick={onEdit}>Change these details</a>
+          )}
         </>
       )}
     </main>

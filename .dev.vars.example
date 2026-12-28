@@ -1,0 +1,5 @@
+# Copy to .dev.vars for local use. Never commit the copy.
+# Without the email settings, sign-in codes appear in the terminal instead.
+AUTH_SECRET=
+RESEND_API_KEY=
+EMAIL_FROM=
