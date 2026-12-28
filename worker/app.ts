@@ -25,6 +25,8 @@ const CODE_LASTS = 10 * MINUTE;
 const CODE_TRIES = 5;
 const SESSION_LASTS = 90 * DAY;
 const COOKIE = 'session';
+/** Older checks that were waiting for signal are no longer worth having. */
+const CHECK_LASTS = 7 * DAY;
 const MAX_PHOTO_BYTES = 1_500_000;
 /** Stops short of the 10 GB of photo storage that is free. */
 const MAX_ALL_PHOTOS = 9_000_000_000;
@@ -242,13 +244,22 @@ export function createApp(services: (c: Context) => Services) {
     const { store, photos } = c.get('services');
     const user = await requireUser(c);
     const { input, photo } = await readStall(c);
+    // The phone picks the id, so a stall sent twice over bad signal is only added once.
+    const id = (await c.req.formData()).get('id') ?? crypto.randomUUID();
+    if (typeof id !== 'string' || !/^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/.test(id))
+      throw new Refusal(400, 'That request was not understood.');
+    const existing = await store.getStallForAdmin(id);
+    if (existing) {
+      if (existing.createdBy !== user.id) throw new Refusal(403, 'That request was not understood.');
+      return c.json({ stall: toPublic(existing) });
+    }
     await limit(c, 'add-user', user.id, 10, DAY);
     await limit(c, 'add-address', address(c), 20, DAY);
 
     const photoKey = photo && (await storePhoto(c, photo));
     const now = time(c);
     const row: StallRow = {
-      id: crypto.randomUUID(),
+      id,
       ...columns(input),
       photoKey,
       photoBytes: photo?.length ?? 0,
@@ -307,10 +318,14 @@ export function createApp(services: (c: Context) => Services) {
     const old = await store.getStall(id);
     if (!old) throw new Refusal(404, "That stall isn't there any more.");
 
+    const at = Math.round(time(c) - input.data.secondsAgo * 1000);
+    // Someone else has checked since, or this one waited too long. Either way the newer answer stands.
+    if (at < old.checkedAt || at < time(c) - CHECK_LASTS) return c.json({ stall: toPublic(old) });
+
     const user = await currentUser(c);
     const changes = {
       stock: input.data.check === 'still_right' ? old.stock : input.data.check,
-      checkedAt: time(c),
+      checkedAt: at,
       // The person who added it can't be the one who confirms it.
       confirmed: old.confirmed || user?.id !== old.createdBy,
     };

@@ -182,7 +182,7 @@ it('hides stalls an admin has hidden', async () => {
 });
 
 describe('stock checks', () => {
-  const check = (id: string, value: string, cookie = '') => post(`/api/stalls/${id}/check`, { check: value }, cookie);
+  const check = (id: string, value: string, cookie = '') => post(`/api/stalls/${id}/check`, { check: value, secondsAgo: 0 }, cookie);
 
   it('need no sign-in, and update the stock and time', async () => {
     await save(await signIn());
@@ -198,8 +198,10 @@ describe('stock checks', () => {
     const mine = await signIn();
     await save(mine);
     const { id } = (await listed())[0];
+    now += 1000;
     await check(id, 'still_right', mine);
     expect((await listed())[0].confirmed).toBe(false);
+    now += 1000;
     await check(id, 'still_right', await signIn('visitor@example.com'));
     expect((await listed())[0].confirmed).toBe(true);
   });
@@ -210,6 +212,37 @@ describe('stock checks', () => {
     expect((await check('nope', 'in_stock')).status).toBe(404);
     for (let i = 0; i < 6; i++) expect((await check(id, 'in_stock')).status).toBe(200);
     expect((await check(id, 'in_stock')).status).toBe(429);
+  });
+});
+
+describe('things sent late', () => {
+  const late = (id: string, check: string, at: number) => post(`/api/stalls/${id}/check`, { check, secondsAgo: (now - at) / 1000 });
+
+  it('uses the time of the tap, and never replaces a newer check', async () => {
+    await save(await signIn());
+    const { id } = (await listed())[0];
+    now += 5 * 3_600_000;
+    await late(id, 'sold_out', now - 3_600_000);
+    expect((await listed())[0]).toMatchObject({ stock: 'sold_out', checkedAt: new Date(now - 3_600_000).toISOString() });
+    expect((await late(id, 'in_stock', now - 2 * 3_600_000)).status).toBe(200);
+    expect((await listed())[0].stock).toBe('sold_out');
+    expect((await late(id, 'in_stock', now + 86_400_000)).status).toBe(400);
+  });
+  it('ignores checks more than a week old', async () => {
+    await save(await signIn());
+    const { id } = (await listed())[0];
+    now += 20 * 86_400_000;
+    await late(id, 'sold_out', now - 8 * 86_400_000);
+    expect((await listed())[0].stock).toBe('in_stock');
+  });
+  it('adds a stall once, however often it is sent', async () => {
+    const mine = await signIn();
+    const id = crypto.randomUUID();
+    expect((await save(mine, STALL, { id })).status).toBe(201);
+    expect((await save(mine, STALL, { id })).status).toBe(200);
+    expect(await listed()).toHaveLength(1);
+    expect((await save(await signIn('other@example.com'), STALL, { id })).status).toBe(403);
+    expect((await save(mine, STALL, { id: '../x' })).status).toBe(400);
   });
 });
 
@@ -253,7 +286,7 @@ describe('reports and admin', () => {
 
     await act(id, 'hide', admin);
     expect(await listed()).toEqual([]);
-    expect((await post(`/api/stalls/${id}/check`, { check: 'in_stock' })).status).toBe(404);
+    expect((await post(`/api/stalls/${id}/check`, { check: 'in_stock', secondsAgo: 0 })).status).toBe(404);
     expect((await adminList(admin))[0].hidden).toBe(true);
     await act(id, 'show', admin);
     expect(await listed()).toHaveLength(1);

@@ -10,12 +10,13 @@ interface Props {
   stall: Stall | undefined;
   canEdit: boolean;
   notice: string;
-  onChecked: (stall: Stall) => void;
+  onChecked: (result: Stall | 'saved') => void;
+  onReportSaved: () => void;
   onEdit: () => void;
   onBack: () => void;
 }
 
-export function StallPage({ stall, canEdit, notice, onChecked, onEdit, onBack }: Props) {
+export function StallPage({ stall, canEdit, notice, onChecked, onReportSaved, onEdit, onBack }: Props) {
   const heading = useRef<HTMLHeadingElement>(null);
   useEffect(() => heading.current?.focus(), [stall?.id]);
 
@@ -85,7 +86,7 @@ export function StallPage({ stall, canEdit, notice, onChecked, onEdit, onBack }:
           {canEdit && (
             <a className="button button-wide" href={`#/edit/${encodeURIComponent(stall.id)}`} onClick={onEdit}>Change these details</a>
           )}
-          {!stall.isExample && <ReportForm key={`report-${stall.id}`} stallId={stall.id} />}
+          {!stall.isExample && <ReportForm key={`report-${stall.id}`} stallId={stall.id} onSaved={onReportSaved} />}
         </>
       )}
     </main>

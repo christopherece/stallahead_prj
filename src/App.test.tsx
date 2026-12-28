@@ -133,7 +133,7 @@ it('updates the stock in one tap, and clears the out-of-date warning', async () 
   expect(page.getByText(/may be out of date/)).toBeTruthy();
   await userEvent.click(page.getByRole('button', { name: 'Sold out' }));
   await page.findByText(/That helps the next person/);
-  expect(checkStall).toHaveBeenCalledWith('real', 'sold_out');
+  expect(checkStall).toHaveBeenCalledWith('real', 'sold_out', expect.any(String));
   expect(page.getByText('Last checked just now')).toBeTruthy();
   expect(page.queryByText(/may be out of date/)).toBeNull();
 });

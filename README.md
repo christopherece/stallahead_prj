@@ -52,7 +52,9 @@ Sign in with an address listed in `ADMIN_EMAILS` and an **Admin** button appears
 
 ## Where things stand
 
-Done: map, list, search, stall page, email sign-in, adding a stall, editing one you added, stock buttons, reports and the admin page. Offline use comes next. It isn't live anywhere yet.
+Done: map, list, search, stall page, email sign-in, adding a stall, editing one you added, stock buttons, reports and the admin page. It installs on phones and works without signal. It isn't live anywhere yet: [docs/launch.md](docs/launch.md) has the steps.
+
+Offline use only works in a real build, not with `npm run dev`. The private trial in the launch steps is the easiest way to try it on a phone.
 
 ## Map
 

@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type FormEvent, type ReactNode } from 'react';
 import { fieldErrors, stallInput } from '../../shared/stallInput';
 import { ApiError, saveStall } from '../lib/api';
+import { addOrKeep } from '../lib/outbox';
 import { guessRegion } from '../lib/guessRegion';
 import { preparePhoto } from '../lib/preparePhoto';
 import { REGIONS } from '../lib/regions';
@@ -31,7 +32,7 @@ function Section({ id, title, error, children }: { id: string; title: string; er
 interface Props {
   /** The stall being changed, or undefined when adding one. */
   stall?: Stall;
-  onSaved: (stall: Stall) => void;
+  onSaved: (result: Stall | 'saved') => void;
   onSignedOut: () => void;
 }
 
@@ -54,6 +55,7 @@ export function StallForm({ stall, onSaved, onSignedOut }: Props) {
   const [attempted, setAttempted] = useState(false);
   const [failure, setFailure] = useState('');
   const [busy, setBusy] = useState<'photo' | 'saving' | null>(null);
+  const newId = useRef(crypto.randomUUID());
   const nextKey = useRef(rows.length);
   // Suggestions never overwrite something the person typed.
   const typed = useRef({ town: stall !== undefined, region: stall !== undefined });
@@ -123,7 +125,11 @@ export function StallForm({ stall, onSaved, onSignedOut }: Props) {
     }
     setBusy('saving');
     try {
-      onSaved(await saveStall(draft, photo, { id: stall?.id, removePhoto: Boolean(stall?.photoUrl) && !preview }));
+      onSaved(
+        stall
+          ? await saveStall(draft, photo, { id: stall.id, removePhoto: Boolean(stall.photoUrl) && !preview })
+          : await addOrKeep(newId.current, draft, photo),
+      );
     } catch (problem) {
       setBusy(null);
       if (problem instanceof ApiError) {

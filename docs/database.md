@@ -17,6 +17,8 @@ The tables are described in `worker/schema.ts`. Changing that file changes nothi
 - **Remove** wipes the stall's details and deletes its photo. An empty row stays behind so that old reports still point at something. It can't be undone.
 - A new stall counts as confirmed once somebody other than the person who added it taps a stock button.
 
+- Stock updates made without signal carry the time of the tap. A newer check always wins, and anything over a week old is ignored.
+
 ## Limits
 
 | Action | Limit |

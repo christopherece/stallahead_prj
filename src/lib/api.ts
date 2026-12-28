@@ -16,14 +16,18 @@ export class ApiError extends Error {
   }
 }
 
-async function call<T>(path: string, init?: RequestInit): Promise<T> {
+/** Weak signal can leave a request hanging, so give up and treat it as offline. */
+async function call<T>(path: string, init?: RequestInit, seconds = 15): Promise<T> {
   let response: Response;
   try {
-    response = await fetch(path, init);
+    response = await fetch(path, { ...init, signal: AbortSignal.timeout(seconds * 1000) });
   } catch {
     throw new ApiError("You seem to be offline. Nothing was lost, so try again when you're connected.", 0);
   }
-  const body = (await response.json().catch(() => null)) as (T & { error?: string; fields?: Record<string, string> }) | null;
+  const body = (await response.json().catch((error: Error) => {
+    if (error.name !== 'SyntaxError') throw new ApiError('The signal dropped out. Try again.', 0);
+    return null;
+  })) as (T & { error?: string; fields?: Record<string, string> }) | null;
   if (!response.ok || body === null)
     throw new ApiError(body?.error ?? 'Something went wrong. Try again soon.', response.status, body?.fields);
   return body;
@@ -53,8 +57,13 @@ export const signOut = () => postJson('/api/sign-out', {});
 
 const stallPath = (id: string) => `/api/stalls/${encodeURIComponent(id)}`;
 
-export const checkStall = async (id: string, check: StockCheck) =>
-  (await postJson<{ stall: Stall }>(`${stallPath(id)}/check`, { check })).stall;
+export const checkStall = async (id: string, check: StockCheck, at: string) =>
+  (
+    await postJson<{ stall: Stall }>(`${stallPath(id)}/check`, {
+      check,
+      secondsAgo: Math.max(0, (Date.now() - Date.parse(at)) / 1000),
+    })
+  ).stall;
 export const reportStall = (id: string, reason: ReportReason, note: string) =>
   postJson(`${stallPath(id)}/reports`, { reason, note });
 
@@ -66,15 +75,16 @@ export const adminAct = (id: string, action: AdminAction) =>
 export async function saveStall(
   stall: unknown,
   photo: Blob | null,
-  options: { id?: string; removePhoto?: boolean } = {},
+  options: { id?: string; newId?: string; removePhoto?: boolean } = {},
 ): Promise<Stall> {
   const form = new FormData();
   form.set('stall', JSON.stringify(stall));
+  if (options.newId) form.set('id', options.newId);
   if (photo) form.set('photo', photo, 'photo.jpg');
   if (options.removePhoto) form.set('removePhoto', 'yes');
   const result = await call<{ stall: Stall }>(options.id ? stallPath(options.id) : '/api/stalls', {
     method: options.id ? 'PUT' : 'POST',
     body: form,
-  });
+  }, 60);
   return result.stall;
 }

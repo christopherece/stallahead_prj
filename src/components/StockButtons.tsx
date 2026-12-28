@@ -1,5 +1,5 @@
 import { useState } from 'react';
-import { checkStall } from '../lib/api';
+import { checkOrKeep } from '../lib/outbox';
 import type { Stall, StockCheck } from '../types';
 
 const CHECKS: [StockCheck, string][] = [
@@ -8,7 +8,7 @@ const CHECKS: [StockCheck, string][] = [
   ['still_right', 'Still right'],
 ];
 
-export function StockButtons({ stall, onChecked }: { stall: Stall; onChecked: (stall: Stall) => void }) {
+export function StockButtons({ stall, onChecked }: { stall: Stall; onChecked: (result: Stall | 'saved') => void }) {
   const [busy, setBusy] = useState(false);
   const [message, setMessage] = useState<{ text: string; failed: boolean } | null>(null);
 
@@ -16,8 +16,12 @@ export function StockButtons({ stall, onChecked }: { stall: Stall; onChecked: (s
     setBusy(true);
     setMessage(null);
     try {
-      onChecked(await checkStall(stall.id, value));
-      setMessage({ text: 'Thanks! That helps the next person.', failed: false });
+      const result = await checkOrKeep(stall.id, value);
+      onChecked(result);
+      setMessage({
+        text: result === 'saved' ? "Saved. We'll send it when you have signal." : 'Thanks! That helps the next person.',
+        failed: false,
+      });
     } catch (error) {
       setMessage({ text: (error as Error).message, failed: true });
     } finally {

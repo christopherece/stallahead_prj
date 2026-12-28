@@ -58,7 +58,11 @@ export const stallInput = z.object({
 
 export type StallInput = z.output<typeof stallInput>;
 
-export const checkInput = z.object({ check: z.enum(['in_stock', 'sold_out', 'still_right']) });
+export const checkInput = z.object({
+  check: z.enum(['in_stock', 'sold_out', 'still_right']),
+  /** How long ago the button was tapped. An age works even if the phone's clock is wrong. */
+  secondsAgo: z.number().min(0),
+});
 
 export const reportInput = z.object({
   reason: z.enum(Object.keys(REPORT_REASONS) as [ReportReason, ...ReportReason[]], 'Choose what is wrong.'),

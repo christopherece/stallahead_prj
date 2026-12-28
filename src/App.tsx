@@ -1,28 +1,38 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { BRAND } from './brand';
+import { AboutPage } from './components/AboutPage';
 import { AdminPage } from './components/AdminPage';
 import { CategoryIcon } from './components/Icon';
+import { InstallBar } from './components/InstallBar';
 import { SignIn } from './components/SignIn';
 import { StallForm } from './components/StallForm';
 import { StallList } from './components/StallList';
 import { StallMap } from './components/StallMap';
 import { StallPage } from './components/StallPage';
-import { loadMe, loadStalls, signOut, type Me } from './lib/api';
+import { ApiError, loadMe, loadStalls, signOut, type Me } from './lib/api';
+import { readSaved, writeSaved } from './lib/deviceStore';
 import { findMe } from './lib/location';
+import { discardUnsent, readUnsent, sendUnsent, withUnsent, type Unsent } from './lib/outbox';
 import { REGIONS } from './lib/regions';
-import { NO_FILTERS, searchStalls, type Filters } from './lib/stalls';
+import { lastChecked, NO_FILTERS, searchStalls, type Filters } from './lib/stalls';
 import { CATEGORIES, CATEGORY_LABELS, type Position, type Stall } from './types';
 
 const DISTANCES = [5, 10, 25, 50, 100];
 const PARKED_KEY = 'parked-reminder-seen';
 
+interface SavedStalls {
+  stalls: Stall[];
+  at: string;
+}
+
 const SIGNED_OUT: Me = { email: null, isAdmin: false, stallIds: [] };
 
-type Route = { page: 'home' | 'add' | 'admin' } | { page: 'stall' | 'edit'; id: string };
+type Route = { page: 'home' | 'add' | 'admin' | 'about' } | { page: 'stall' | 'edit'; id: string };
 
 function readRoute(): Route {
   if (window.location.hash === '#/add') return { page: 'add' };
   if (window.location.hash === '#/admin') return { page: 'admin' };
+  if (window.location.hash === '#/about') return { page: 'about' };
   const match = /^#\/(stall|edit)\/([^/]+)$/.exec(window.location.hash);
   if (!match) return { page: 'home' };
   let id = match[2]!;
@@ -35,7 +45,13 @@ function readRoute(): Route {
 }
 
 export function App() {
-  const [stalls, setStalls] = useState<Stall[] | null>(null);
+  const [loaded, setLoaded] = useState<Stall[] | null>(null);
+  /** When the stalls on show were saved, if we couldn't get newer ones. */
+  const [savedAt, setSavedAt] = useState<string | null>(null);
+  /** True while the last try for newer stalls failed. */
+  const behind = useRef(false);
+  const fetchedAt = useRef<string | null>(null);
+  const [unsent, setUnsent] = useState<Unsent[]>([]);
   const [loadFailed, setLoadFailed] = useState(false);
   const [filters, setFilters] = useState<Filters>(NO_FILTERS);
   const [here, setHere] = useState<Position | null>(null);
@@ -44,15 +60,101 @@ export function App() {
   const [view, setView] = useState<'map' | 'list'>('map');
   const [showFilters, setShowFilters] = useState(false);
   const [route, setRoute] = useState(readRoute);
-  const [me, setMe] = useState<Me | null>(null);
+  const [me, setMeState] = useState<Me | null>(null);
   const [notice, setNotice] = useState('');
   const [parked, setParked] = useState(() => sessionStorage.getItem(PARKED_KEY) === 'yes');
   const openedHere = useRef(false);
 
-  useEffect(() => {
-    loadStalls().then(setStalls, () => setLoadFailed(true));
-    loadMe().then(setMe, () => setMe(SIGNED_OUT));
+  const setMe = useCallback((next: Me) => {
+    setMeState(next);
+    void writeSaved('me', next);
   }, []);
+
+  const refreshMe = useCallback(async () => {
+    try {
+      setMe(await loadMe());
+    } catch (error) {
+      // Without signal, someone who was signed in can still add a stall to send later.
+      const offline = error instanceof ApiError && error.status === 0;
+      setMeState((offline && (await readSaved<Me>('me'))) || SIGNED_OUT);
+    }
+  }, [setMe]);
+
+  // Saves every change, so a stall you just added is there without signal too.
+  useEffect(() => {
+    if (loaded && fetchedAt.current)
+      void writeSaved('stalls', { stalls: loaded, at: fetchedAt.current } satisfies SavedStalls);
+  }, [loaded]);
+
+  const refresh = useCallback(async () => {
+    try {
+      const fresh = await loadStalls();
+      fetchedAt.current = new Date().toISOString();
+      setLoaded(fresh);
+      setLoadFailed(false);
+      setSavedAt(null);
+      behind.current = false;
+    } catch {
+      behind.current = true;
+      const saved = await readSaved<SavedStalls>('stalls');
+      if (!saved) setLoadFailed(true);
+      else {
+        setLoaded((now) => now ?? saved.stalls);
+        setSavedAt(saved.at);
+      }
+    }
+  }, []);
+
+  const sendWaiting = useCallback(async () => {
+    if ((await readUnsent()).length === 0) return;
+    const { sent, stalls: updated, signedOut } = await sendUnsent();
+    setLoaded((old) => old && [...updated, ...old.filter((s) => !updated.some((u) => u.id === s.id))]);
+    setUnsent(await readUnsent());
+    if (signedOut) setMe(SIGNED_OUT);
+    if (sent > 0) setMessage(`Sent ${sent} saved update${sent === 1 ? '' : 's'}.`);
+  }, [setMe]);
+
+  useEffect(() => {
+    let running = false;
+    let again = false;
+    let lastSync = 0;
+    const sync = async () => {
+      again = true;
+      if (running) return; // The run in progress goes round once more.
+      running = true;
+      while (again) {
+        again = false;
+        await sendWaiting();
+        await refresh();
+      }
+      running = false;
+      lastSync = Date.now();
+    };
+    void (async () => {
+      // Show what's saved on the phone at once, then look for anything newer.
+      const saved = await readSaved<SavedStalls>('stalls');
+      if (saved) {
+        fetchedAt.current ??= saved.at;
+        setLoaded((now) => now ?? saved.stalls);
+      }
+      setUnsent(await readUnsent());
+      await Promise.all([refreshMe(), sync()]);
+    })();
+    const onVisible = () => {
+      if (document.visibilityState === 'visible' && Date.now() - lastSync > 30_000) void sync();
+    };
+    // Phones don't always say when a weak signal comes back, so keep trying while there's a reason to.
+    const retry = setInterval(async () => {
+      if (document.visibilityState === 'visible' && (behind.current || (await readUnsent()).length > 0)) void sync();
+    }, 60_000);
+    window.addEventListener('online', sync);
+    document.addEventListener('visibilitychange', onVisible);
+    return () => {
+      clearInterval(retry);
+      window.removeEventListener('online', sync);
+      document.removeEventListener('visibilitychange', onVisible);
+    };
+  }, [refresh, refreshMe, sendWaiting]);
 
   useEffect(() => {
     const onHash = () => {
@@ -63,6 +165,7 @@ export function App() {
     return () => window.removeEventListener('hashchange', onHash);
   }, []);
 
+  const stalls = useMemo(() => loaded && withUnsent(loaded, unsent), [loaded, unsent]);
   const results = useMemo(() => searchStalls(stalls ?? [], filters, here), [stalls, filters, here]);
   const change = (patch: Partial<Filters>) => setFilters((old) => ({ ...old, ...patch }));
 
@@ -89,12 +192,19 @@ export function App() {
     }
   };
 
+  const showUnsent = async () => setUnsent(await readUnsent());
   const replaceStall = (stall: Stall) =>
-    setStalls((old) => [stall, ...(old ?? []).filter((s) => s.id !== stall.id)]);
+    setLoaded((old) => [stall, ...(old ?? []).filter((s) => s.id !== stall.id)]);
 
-  const saved = (stall: Stall) => {
+  const saved = (stall: Stall | 'saved') => {
+    if (stall === 'saved') {
+      void showUnsent();
+      setMessage("Saved on this phone. We'll put it on the map when you have signal.");
+      window.location.replace('#/');
+      return;
+    }
     replaceStall(stall);
-    setMe((old) => old && { ...old, stallIds: [...new Set([...old.stallIds, stall.id])] });
+    if (me) setMe({ ...me, stallIds: [...new Set([...me.stallIds, stall.id])] });
     if (route.page === 'edit') {
       setNotice('Your changes are saved.');
       goBack();
@@ -105,6 +215,7 @@ export function App() {
     window.location.replace(`#/stall/${encodeURIComponent(stall.id)}`);
   };
 
+  const waiting = unsent.filter((item) => !(item.kind === 'add' && item.problem));
   const panelCount = [filters.region, filters.inStockOnly, filters.withinKm].filter(Boolean).length;
   const filtering = panelCount > 0 || filters.query.trim() !== '' || filters.category !== null;
   const loading = stalls === null && !loadFailed;
@@ -229,9 +340,36 @@ export function App() {
               <StallList results={results} />
             </div>
             {view === 'list' && emptyState}
+            <p className="about-link">
+              <a href="#/about" onClick={() => (openedHere.current = true)}>About, privacy and offline use</a>
+            </p>
           </section>
         </main>
 
+        {savedAt && (
+          <p className="toast offline" role="status">
+            <span>No signal. Showing stalls saved {lastChecked(savedAt)}.</span>
+          </p>
+        )}
+        {waiting.length > 0 && (
+          <p className="toast offline" role="status">
+            <span>
+              {waiting.length} update{waiting.length === 1 ? '' : 's'} waiting to send
+              {me && !me.email && waiting.some((i) => i.kind === 'add') && (
+                <>. <a href="#/add" onClick={() => (openedHere.current = true)}>Sign in to send your stall</a></>
+              )}
+            </span>
+          </p>
+        )}
+        {unsent.map((item) =>
+          item.kind === 'add' && item.problem ? (
+            <div className="toast" role="alert" key={item.id}>
+              <span><strong>{item.draft.name}</strong> wasn't added. {item.problem}</span>
+              <button type="button" className="button" onClick={() => void discardUnsent(item.id).then(showUnsent)}>Discard</button>
+            </div>
+          ) : null,
+        )}
+        {parked && <InstallBar />}
         {message && (
           <div className="toast" role="alert">
             <span>{message}</span>
@@ -269,7 +407,8 @@ export function App() {
           stall={stalls?.find((s) => s.id === route.id)}
           canEdit={me?.stallIds.includes(route.id) ?? false}
           notice={notice}
-          onChecked={replaceStall}
+          onChecked={(result) => (result === 'saved' ? void showUnsent() : replaceStall(result))}
+          onReportSaved={showUnsent}
           onEdit={() => {
             openedHere.current = true;
             setNotice('');
@@ -280,6 +419,14 @@ export function App() {
           }}
         />
       )}
+      {route.page === 'about' && (
+        <main className="stall-page">
+          <button type="button" className="button back" onClick={goBack}>
+            <span aria-hidden="true">←</span> Back
+          </button>
+          <AboutPage />
+        </main>
+      )}
       {route.page === 'admin' && me && (
         <main className="stall-page">
           <button type="button" className="button back" onClick={goBack}>
@@ -289,7 +436,7 @@ export function App() {
           {!me.email ? (
             <SignIn intro="Sign in with your admin email." onDone={async () => setMe(await loadMe())} />
           ) : me.isAdmin ? (
-            <AdminPage onChanged={() => void loadStalls().then(setStalls, () => undefined)} />
+            <AdminPage onChanged={() => void refresh()} />
           ) : (
             <p>This page is only for admins. You're signed in as {me.email}.</p>
           )}
@@ -302,7 +449,13 @@ export function App() {
           </button>
           <h1>{route.page === 'add' ? 'Add a stall' : 'Change your stall'}</h1>
           {!me.email ? (
-            <SignIn intro="Sign in once on this phone to add stalls." onDone={async () => setMe(await loadMe())} />
+            <SignIn
+              intro="Sign in once on this phone to add stalls."
+              onDone={async () => {
+                setMe(await loadMe());
+                await sendWaiting();
+              }}
+            />
           ) : route.page === 'edit' && !(editing && me.stallIds.includes(route.id)) ? (
             <p>Only the person who added this stall can change it.</p>
           ) : (

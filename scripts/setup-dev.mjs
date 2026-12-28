@@ -1,9 +1,12 @@
-// Runs before `npm run dev`. The server won't start without a settings file, so make a blank one.
-import { constants, copyFileSync } from 'node:fs';
+// Runs before `npm run dev` and `npm run preview`. The server won't start without a settings
+// file, so this makes one with a random secret and leaves everything else blank.
+import { randomBytes } from 'node:crypto';
+import { existsSync, readFileSync, writeFileSync } from 'node:fs';
 
-try {
-  copyFileSync('.dev.vars.example', '.dev.vars', constants.COPYFILE_EXCL);
-  console.log('Created .dev.vars for your local settings. Git ignores it.');
-} catch (error) {
-  if (error.code !== 'EEXIST') throw error;
+const isNew = !existsSync('.dev.vars');
+const before = readFileSync(isNew ? '.dev.vars.example' : '.dev.vars', 'utf8');
+const after = before.replace(/^AUTH_SECRET=[ \t]*$/m, `AUTH_SECRET=${randomBytes(32).toString('hex')}`);
+if (isNew || after !== before) {
+  writeFileSync('.dev.vars', after);
+  console.log('Set up .dev.vars for your local settings. Git ignores it.');
 }

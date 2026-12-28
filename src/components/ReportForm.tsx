@@ -1,14 +1,14 @@
 import { useState, type FormEvent } from 'react';
-import { reportStall } from '../lib/api';
+import { reportOrKeep } from '../lib/outbox';
 import { REPORT_REASONS, type ReportReason } from '../types';
 
-export function ReportForm({ stallId }: { stallId: string }) {
+export function ReportForm({ stallId, onSaved }: { stallId: string; onSaved: () => void }) {
   const [open, setOpen] = useState(false);
   const [reason, setReason] = useState<ReportReason | null>(null);
   const [note, setNote] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const [sent, setSent] = useState(false);
+  const [sent, setSent] = useState<'sent' | 'saved' | null>(null);
 
   const send = async (event: FormEvent) => {
     event.preventDefault();
@@ -19,8 +19,9 @@ export function ReportForm({ stallId }: { stallId: string }) {
     setBusy(true);
     setError('');
     try {
-      await reportStall(stallId, reason, note);
-      setSent(true);
+      const result = await reportOrKeep(stallId, reason, note);
+      setSent(result);
+      if (result === 'saved') onSaved();
     } catch (problem) {
       setError((problem as Error).message);
     } finally {
@@ -28,7 +29,12 @@ export function ReportForm({ stallId }: { stallId: string }) {
     }
   };
 
-  if (sent) return <p className="notice report" role="status">Thanks for telling us. We'll take a look.</p>;
+  if (sent)
+    return (
+      <p className="notice report" role="status">
+        {sent === 'saved' ? "Saved. We'll send it when you have signal." : "Thanks for telling us. We'll take a look."}
+      </p>
+    );
   if (!open)
     return (
       <button type="button" className="button button-wide report" onClick={() => setOpen(true)}>
